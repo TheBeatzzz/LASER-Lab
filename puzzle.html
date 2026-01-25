@@ -2,32 +2,114 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AI Photo Puzzle</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Pro Photo Puzzle AI</title>
     <style>
         :root {
             --img-url: url('https://picsum.photos/600/600');
-            --board-size: 300px;
+            --board-size: min(90vw, 400px);
+            --primary: #2ecc71;
+            --danger: #e74c3c;
+            --accent: #f1c40f;
         }
-        body { background: #1a1a1a; color: white; font-family: sans-serif; display: flex; flex-direction: column; align-items: center; padding-top: 20px; }
-        .stats-bar { display: flex; justify-content: space-around; width: var(--board-size); background: #333; padding: 10px; border-radius: 8px 8px 0 0; font-family: monospace; }
-        .controls { margin: 20px 0; display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; max-width: 400px; }
-        button { padding: 8px 12px; cursor: pointer; border: none; border-radius: 4px; background: #444; color: white; font-weight: bold; transition: 0.2s; }
-        button:hover { background: #666; }
-        .solve-btn { background: #e74c3c; }
-        .solve-btn:hover { background: #c0392b; }
-        
-        #board-container { position: relative; border: 5px solid #333; }
-        .puzzle-board { display: grid; background: #000; width: var(--board-size); height: var(--board-size); }
-        .tile { background-image: var(--img-url); background-repeat: no-repeat; cursor: pointer; border: 0.5px solid rgba(0,0,0,0.2); }
-        .empty { background: #222 !important; cursor: default; }
-        
+
+        body {
+            background: #121212;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            touch-action: manipulation;
+            overflow-x: hidden;
+        }
+
+        .stats-bar {
+            display: flex;
+            justify-content: space-around;
+            width: var(--board-size);
+            background: #1e1e1e;
+            padding: 15px 0;
+            margin-top: 10px;
+            border-radius: 12px 12px 0 0;
+            font-weight: bold;
+            box-shadow: 0 -5px 15px rgba(0,0,0,0.3);
+        }
+
+        .controls {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            justify-content: center;
+            padding: 15px;
+            max-width: 500px;
+        }
+
+        button {
+            padding: 10px 16px;
+            border: none;
+            border-radius: 6px;
+            background: #333;
+            color: white;
+            font-weight: 600;
+            cursor: pointer;
+            transition: 0.2s;
+            font-size: 14px;
+        }
+
+        button:active { transform: scale(0.95); }
+        .btn-green { background: var(--primary); }
+        .btn-red { background: var(--danger); }
+        .btn-yellow { background: var(--accent); color: #000; }
+
+        #board-container {
+            position: relative;
+            width: var(--board-size);
+            height: var(--board-size);
+            border: 4px solid #333;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+
+        .puzzle-board {
+            display: grid;
+            width: 100%;
+            height: 100%;
+            background: #000;
+        }
+
+        .tile {
+            background-image: var(--img-url);
+            background-repeat: no-repeat;
+            cursor: pointer;
+            border: 1px solid rgba(0,0,0,0.3);
+            transition: background-position 0.2s, transform 0.1s;
+        }
+
+        .empty { background: #1a1a1a !important; cursor: default; }
+
         #full-preview {
-            display: none; position: absolute; top: 0; left: 0;
-            width: 100%; height: 100%; background-image: var(--img-url);
-            background-size: cover; z-index: 10;
+            display: none;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-image: var(--img-url);
+            background-size: cover;
+            background-position: center;
+            z-index: 10;
         }
+
         #preview-btn:active ~ #board-container #full-preview { display: block; }
+
+        .ai-running { animation: ai-pulse 1.5s infinite; pointer-events: none; }
+        @keyframes ai-pulse {
+            0% { box-shadow: 0 0 5px var(--danger); }
+            50% { box-shadow: 0 0 25px var(--danger); }
+            100% { box-shadow: 0 0 5px var(--danger); }
+        }
     </style>
 </head>
 <body>
@@ -42,9 +124,12 @@
         <button onclick="initGame(3)">3x3</button>
         <button onclick="initGame(4)">4x4</button>
         <button onclick="initGame(5)">5x5</button>
-        <button onclick="shuffle()">Shuffle</button>
-        <button id="preview-btn">Hold Preview</button>
-        <button class="solve-btn" onclick="autoSolve()">AI Solve</button>
+        <button class="btn-green" onclick="shuffle()">Shuffle</button>
+        <button id="preview-btn">Preview</button>
+        <button class="btn-yellow" onclick="giveHint()">Hint</button>
+        <button class="btn-red" onclick="autoSolve()">AI Solve</button>
+        <button onclick="document.getElementById('file-input').click()">Upload</button>
+        <input type="file" id="file-input" accept="image/*" style="display: none;" onchange="handleUpload(event)">
     </div>
 
     <div id="board-container">
@@ -58,15 +143,45 @@
         let moveCount = 0;
         let seconds = 0;
         let timerInterval;
-        let isShuffling = false;
+        let isProcessing = false;
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
 
+        // --- AUDIO ENGINE ---
+        function playSfx(type) {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            if (type === 'slide') {
+                osc.frequency.setValueAtTime(120, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+            } else if (type === 'win') {
+                [261, 329, 392, 523].forEach((f, i) => {
+                    const o = audioCtx.createOscillator();
+                    const g = audioCtx.createGain();
+                    o.connect(g); g.connect(audioCtx.destination);
+                    o.frequency.value = f;
+                    g.gain.setValueAtTime(0, audioCtx.currentTime + i*0.1);
+                    g.gain.linearRampToValueAtTime(0.1, audioCtx.currentTime + i*0.1 + 0.05);
+                    g.gain.linearRampToValueAtTime(0, audioCtx.currentTime + i*0.1 + 0.4);
+                    o.start(audioCtx.currentTime + i*0.1); o.stop(audioCtx.currentTime + i*0.1 + 0.5);
+                });
+            }
+        }
+
+        // --- CORE LOGIC ---
         function initGame(size) {
             gridSize = size;
             moveCount = 0;
             seconds = 0;
+            isProcessing = false;
             clearInterval(timerInterval);
             document.getElementById('timer').innerText = "0:00";
             document.getElementById('moves').innerText = "Moves: 0";
+            document.getElementById('board-container').classList.remove('ai-running');
             
             tiles = Array.from({ length: size * size - 1 }, (_, i) => i + 1);
             tiles.push(null);
@@ -74,14 +189,15 @@
             const board = document.getElementById('board');
             board.style.gridTemplateColumns = `repeat(${size}, 1fr)`;
             
-            displayBestTime();
+            updateBestDisplay();
             render();
         }
 
         function render() {
             const board = document.getElementById('board');
             board.innerHTML = '';
-            const tileSize = 300 / gridSize;
+            const boardPx = document.getElementById('board-container').clientWidth;
+            const tileSize = boardPx / gridSize;
 
             tiles.forEach((tile, index) => {
                 const div = document.createElement('div');
@@ -90,113 +206,149 @@
                     const row = Math.floor((tile - 1) / gridSize);
                     const col = (tile - 1) % gridSize;
                     div.style.backgroundPosition = `-${col * tileSize}px -${row * tileSize}px`;
-                    div.style.backgroundSize = "300px 300px";
+                    div.style.backgroundSize = `${boardPx}px ${boardPx}px`;
                 }
-                div.onclick = () => playerMove(index);
+                div.onclick = () => { if(!isProcessing) handleMove(index); };
                 board.appendChild(div);
             });
         }
 
-        function playerMove(index) {
-            if (isShuffling) return;
-            if (moveTile(index)) {
-                if (moveCount === 1) startTimer();
-                checkWin();
-            }
-        }
-
-        function moveTile(index) {
+        function handleMove(index) {
             const emptyIdx = tiles.indexOf(null);
             const neighbors = getNeighbors(emptyIdx);
             if (neighbors.includes(index)) {
                 [tiles[index], tiles[emptyIdx]] = [tiles[emptyIdx], tiles[index]];
+                if (moveCount === 0) startTimer();
                 moveCount++;
                 document.getElementById('moves').innerText = `Moves: ${moveCount}`;
+                if (navigator.vibrate) navigator.vibrate(10);
+                playSfx('slide');
                 render();
+                checkWin();
                 return true;
             }
             return false;
         }
 
-        function getNeighbors(index) {
+        function getNeighbors(idx) {
             const n = [];
-            const r = Math.floor(index / gridSize), c = index % gridSize;
-            if (r > 0) n.push(index - gridSize);
-            if (r < gridSize - 1) n.push(index + gridSize);
-            if (c > 0) n.push(index - 1);
-            if (c < gridSize - 1) n.push(index + 1);
+            const r = Math.floor(idx / gridSize), c = idx % gridSize;
+            if (r > 0) n.push(idx - gridSize);
+            if (r < gridSize - 1) n.push(idx + gridSize);
+            if (c > 0) n.push(idx - 1);
+            if (c < gridSize - 1) n.push(idx + 1);
             return n;
         }
 
         function shuffle() {
-            isShuffling = true;
+            isProcessing = true;
             let count = 0;
-            const maxMoves = gridSize * 20;
+            const max = gridSize * gridSize * 10;
             const interval = setInterval(() => {
                 const emptyIdx = tiles.indexOf(null);
                 const neighbors = getNeighbors(emptyIdx);
-                const randomMove = neighbors[Math.floor(Math.random() * neighbors.length)];
-                [tiles[emptyIdx], tiles[randomMove]] = [tiles[randomMove], tiles[emptyIdx]];
+                const move = neighbors[Math.floor(Math.random() * neighbors.length)];
+                [tiles[emptyIdx], tiles[move]] = [tiles[move], tiles[emptyIdx]];
                 render();
-                if (++count > maxMoves) {
+                if (++count > max) {
                     clearInterval(interval);
-                    isShuffling = false;
-                    moveCount = 0;
-                    seconds = 0;
+                    isProcessing = false;
+                    moveCount = 0; seconds = 0;
                 }
             }, 20);
         }
 
+        // --- AI & HINTS ---
+        function getManhattanDist(state) {
+            let dist = 0;
+            state.forEach((t, i) => {
+                if (t) {
+                    const cur = {x: i % gridSize, y: Math.floor(i / gridSize)};
+                    const tar = {x: (t - 1) % gridSize, y: Math.floor((t - 1) / gridSize)};
+                    dist += Math.abs(cur.x - tar.x) + Math.abs(cur.y - tar.y);
+                }
+            });
+            return dist;
+        }
+
+        async function giveHint() {
+            const emptyIdx = tiles.indexOf(null);
+            const neighbors = getNeighbors(emptyIdx);
+            let bestMove = -1, minDist = Infinity;
+
+            neighbors.forEach(n => {
+                const temp = [...tiles];
+                [temp[emptyIdx], temp[n]] = [temp[n], temp[emptyIdx]];
+                const d = getManhattanDist(temp);
+                if (d < minDist) { minDist = d; bestMove = n; }
+            });
+
+            const tileEls = document.querySelectorAll('.tile');
+            tileEls[bestMove].style.boxShadow = "inset 0 0 20px var(--accent)";
+            setTimeout(() => render(), 600);
+        }
+
+        async function autoSolve() {
+            if (isProcessing) return;
+            isProcessing = true;
+            document.getElementById('board-container').classList.add('ai-running');
+            
+            let history = [];
+            while (getManhattanDist(tiles) > 0) {
+                const emptyIdx = tiles.indexOf(null);
+                const moves = getNeighbors(emptyIdx).map(n => {
+                    const temp = [...tiles];
+                    [temp[emptyIdx], temp[n]] = [temp[n], temp[emptyIdx]];
+                    return { idx: n, dist: getManhattanDist(temp), str: temp.join(',') };
+                }).sort((a,b) => a.dist - b.dist);
+
+                let best = moves.find(m => !history.includes(m.str)) || moves[0];
+                history.push(best.str);
+                if (history.length > 20) history.shift();
+                
+                handleMove(best.idx);
+                await new Promise(r => setTimeout(r, 120));
+                if (moveCount > 1000) break;
+            }
+            isProcessing = false;
+            document.getElementById('board-container').classList.remove('ai-running');
+        }
+
+        // --- UTILS ---
+        function handleUpload(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                document.documentElement.style.setProperty('--img-url', `url(${event.target.result})`);
+                initGame(gridSize);
+            };
+            reader.readAsDataURL(file);
+        }
+
         function startTimer() {
-            clearInterval(timerInterval);
             timerInterval = setInterval(() => {
                 seconds++;
-                const m = Math.floor(seconds / 60), s = seconds % 60;
-                document.getElementById('timer').innerText = `${m}:${s.toString().padStart(2, '0')}`;
+                const m = Math.floor(seconds/60), s = seconds%60;
+                document.getElementById('timer').innerText = `${m}:${s.toString().padStart(2,'0')}`;
             }, 1000);
         }
 
         function checkWin() {
-            const win = tiles.every((t, i) => t === null ? i === tiles.length - 1 : t === i + 1);
-            if (win && moveCount > 0) {
+            if (getManhattanDist(tiles) === 0 && moveCount > 0) {
                 clearInterval(timerInterval);
+                playSfx('win');
                 const key = `best_${gridSize}`;
                 const best = localStorage.getItem(key);
                 if (!best || seconds < best) localStorage.setItem(key, seconds);
-                alert("Solved!");
-                displayBestTime();
+                setTimeout(() => alert("Victory!"), 100);
+                updateBestDisplay();
             }
         }
 
-        function displayBestTime() {
+        function updateBestDisplay() {
             const best = localStorage.getItem(`best_${gridSize}`);
             document.getElementById('best').innerText = best ? `Best: ${Math.floor(best/60)}:${(best%60).toString().padStart(2,'0')}` : "Best: --:--";
-        }
-
-        async function autoSolve() {
-            isShuffling = true;
-            while (!tiles.every((t, i) => t === null ? i === tiles.length - 1 : t === i + 1)) {
-                const emptyIdx = tiles.indexOf(null);
-                const neighbors = getNeighbors(emptyIdx);
-                let bestMove = -1, minDist = Infinity;
-                
-                neighbors.forEach(n => {
-                    const temp = [...tiles];
-                    [temp[emptyIdx], temp[n]] = [temp[n], temp[emptyIdx]];
-                    let dist = 0;
-                    temp.forEach((t, i) => {
-                        if (t) {
-                            const cur = {x: i%gridSize, y: Math.floor(i/gridSize)};
-                            const tar = {x: (t-1)%gridSize, y: Math.floor((t-1)/gridSize)};
-                            dist += Math.abs(cur.x - tar.x) + Math.abs(cur.y - tar.y);
-                        }
-                    });
-                    if (dist < minDist) { minDist = dist; bestMove = n; }
-                });
-                moveTile(bestMove);
-                await new Promise(r => setTimeout(r, 100));
-            }
-            isShuffling = false;
         }
 
         initGame(3);
