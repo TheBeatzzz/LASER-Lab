@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Puzzle Master Pro</title>
+    <style>
+        :root {
+            --img-url: url('img1.jpg');
+            --board-size: min(90vw, 400px);
+            --primary: #2ecc71;
+            --danger: #e74c3c;
+            --accent: #f1c40f;
+        }
+
+        body {
+            background: #121212; color: white; font-family: 'Segoe UI', sans-serif;
+            margin: 0; display: flex; flex-direction: column; align-items: center;
+            overflow-x: hidden; touch-action: manipulation;
+        }
+
+        /* Stats & Layout */
+        .stats-bar {
+            display: flex; justify-content: space-around; width: var(--board-size);
+            background: #1e1e1e; padding: 15px 0; margin-top: 10px;
+            border-radius: 12px 12px 0 0; font-weight: bold;
+        }
+
+        .main-game-area { display: flex; flex-wrap: wrap; justify-content: center; gap: 20px; padding: 10px; }
+
+        /* Board & Tiles */
+        #board-container { position: relative; width: var(--board-size); height: var(--board-size); border: 4px solid #333; border-radius: 8px; }
+        .puzzle-board { display: grid; width: 100%; height: 100%; background: #000; }
+        .tile { background-image: var(--img-url); background-size: cover; cursor: pointer; border: 1px solid rgba(0,0,0,0.2); transition: 0.1s; }
+        .empty { background: #1a1a1a !important; cursor: default; }
+
+        /* Side Panel / Preview */
+        .side-panel { display: flex; flex-direction: column; align-items: center; }
+        #thumb-ref { width: 120px; height: 120px; border: 3px solid #444; background-size: cover; background-position: center; border-radius: 8px; }
+
+        /* Level Gallery */
+        .gallery-container { display: flex; gap: 12px; overflow-x: auto; width: var(--board-size); padding: 20px 0; }
+        .thumb-wrapper { display: flex; flex-direction: column; align-items: center; flex-shrink: 0; }
+        .gallery-thumb { width: 70px; height: 70px; border: 2px solid #444; border-radius: 8px; cursor: pointer; background-size: cover; background-position: center; position: relative; }
+        .gallery-thumb.locked { background: #222; display: flex; align-items: center; justify-content: center; opacity: 0.5; cursor: not-allowed; }
+        .active { border-color: var(--primary); box-shadow: 0 0 10px var(--primary); }
+        .star-label { color: var(--accent); font-size: 12px; margin-top: 4px; height: 14px; }
+
+        /* Buttons */
+        .controls { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 10px; }
+        button { padding: 10px 15px; border: none; border-radius: 6px; background: #333; color: white; cursor: pointer; font-weight: bold; }
+        .btn-green { background: var(--primary); }
+        .btn-red { background: var(--danger); }
+        .ai-running { animation: pulse 1.5s infinite; pointer-events: none; }
+        @keyframes pulse { 0% { opacity: 0.7; } 50% { opacity: 1; } 100% { opacity: 0.7; } }
+    </style>
+</head>
+<body>
+
+    <div class="stats-bar">
+        <span id="timer">0:00</span>
+        <span id="moves">Moves: 0</span>
+        <span id="best-moves">Best: --</span>
+    </div>
+
+    <div class="main-game-area">
+        <div id="board-container">
+            <div id="board" class="puzzle-board"></div>
+        </div>
+
+        <div class="side-panel">
+            <div id="thumb-ref"></div>
+            <p style="font-size: 12px; color: #888;">REFERENCE</p>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button onclick="changeDifficulty(3)">3x3</button>
+        <button onclick="changeDifficulty(4)">4x4</button>
+        <button class="btn-green" onclick="shuffle()">Shuffle</button>
+        <button class="btn-red" onclick="autoSolve()">AI Solve</button>
+        <button onclick="resetProgress()">Reset Progress</button>
+    </div>
+
+    <div id="image-gallery" class="gallery-container"></div>
+
+    <script>
+        const myImages = ['img1.jpg', 'img2.jpg', 'img3.jpg', 'img4.jpg', 'img5.jpg', 'img6.jpg', 'img7.jpg', 'img8.jpg', 'img9.jpg', 'img10.jpg'];
+        let gridSize = 3, tiles = [], moveCount = 0, seconds = 0, timerInterval;
+        let highestUnlocked = parseInt(localStorage.getItem('puzzleProgress')) || 0;
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+        function playSfx(type) {
+            const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+            osc.connect(gain); gain.connect(audioCtx.destination);
+            if (type === 'slide') {
+                osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+                gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                osc.start(); osc.stop(audioCtx.currentTime + 0.1);
+            } else {
+                [261, 329, 392].forEach((f, i) => {
+                    const o = audioCtx.createOscillator(); o.connect(audioCtx.destination);
+                    o.frequency.value = f; o.start(audioCtx.currentTime + i*0.1); o.stop(audioCtx.currentTime + i*0.1 + 0.3);
+                });
+            }
+        }
+
+        function initGame(size) {
+            gridSize = size; moveCount = 0; seconds = 0; clearInterval(timerInterval);
+            tiles = [...Array(size*size-1).keys()].map(x => x+1).concat([null]);
+            document.getElementById('board').style.gridTemplateColumns = `repeat(${size}, 1fr)`;
+            document.getElementById('moves').innerText = "Moves: 0";
+            document.getElementById('timer').innerText = "0:00";
+            render();
+        }
+
+        function render() {
+            const board = document.getElementById('board'); board.innerHTML = '';
+            const boardPx = document.getElementById('board-container').clientWidth;
+            const tileSize = boardPx / gridSize;
+
+            tiles.forEach((tile, i) => {
+                const div = document.createElement('div');
+                div.className = `tile ${tile === null ? 'empty' : ''}`;
+                if (tile !== null) {
+                    const r = Math.floor((tile-1)/gridSize), c = (tile-1)%gridSize;
+                    div.style.backgroundPosition = `-${c * tileSize}px -${r * tileSize}px`;
+                    div.style.backgroundSize = `${boardPx}px ${boardPx}px`;
+                }
+                div.onclick = () => moveTile(i);
+                board.appendChild(div);
+            });
+        }
+
+        function moveTile(idx) {
+            const emptyIdx = tiles.indexOf(null), r = Math.floor(idx/gridSize), c = idx%gridSize;
+            const er = Math.floor(emptyIdx/gridSize), ec = emptyIdx%gridSize;
+            if (Math.abs(r-er) + Math.abs(c-ec) === 1) {
+                [tiles[idx], tiles[emptyIdx]] = [tiles[emptyIdx], tiles[idx]];
+                if (moveCount++ === 0) startTimer();
+                document.getElementById('moves').innerText = `Moves: ${moveCount}`;
+                playSfx('slide'); render(); checkWin();
+            }
+        }
+
+        function startTimer() {
+            timerInterval = setInterval(() => {
+                seconds++;
+                const m = Math.floor(seconds/60), s = seconds%60;
+                document.getElementById('timer').innerText = `${m}:${s.toString().padStart(2,'0')}`;
+            }, 1000);
+        }
+
+        function checkWin() {
+            const isWin = tiles.every((t, i) => t === null ? i === tiles.length-1 : t === i+1);
+            if (isWin && moveCount > 0) {
+                clearInterval(timerInterval); playSfx('win');
+                const stars = moveCount <= gridSize*gridSize*4 ? '⭐⭐⭐' : moveCount <= gridSize*gridSize*8 ? '⭐⭐' : '⭐';
+                const currentUrl = document.documentElement.style.getPropertyValue('--img-url');
+                const idx = myImages.findIndex(u => currentUrl.includes(u));
+                
+                localStorage.setItem(`stars_${idx}_${gridSize}`, stars);
+                if (idx === highestUnlocked && highestUnlocked < 9) {
+                    highestUnlocked++; localStorage.setItem('puzzleProgress', highestUnlocked);
+                }
+                alert(`Solved! Rating: ${stars}`);
+                setupGallery();
+            }
+        }
+
+        function setupGallery() {
+            const gal = document.getElementById('image-gallery'); gal.innerHTML = '';
+            myImages.forEach((url, i) => {
+                const wrapper = document.createElement('div'); wrapper.className = 'thumb-wrapper';
+                const locked = i > highestUnlocked;
+                const thumb = document.createElement('div');
+                thumb.className = `gallery-thumb ${locked ? 'locked' : ''}`;
+                if (!locked) {
+                    thumb.style.backgroundImage = `url(${url})`;
+                    if (document.documentElement.style.getPropertyValue('--img-url').includes(url)) thumb.classList.add('active');
+                    const stars = document.createElement('div');
+                    stars.className = 'star-label';
+                    stars.innerText = localStorage.getItem(`stars_${i}_${gridSize}`) || '';
+                    wrapper.appendChild(stars);
+                } else { thumb.innerText = '🔒'; }
+                
+                thumb.onclick = () => {
+                    if (locked) return alert("Solve previous levels first!");
+                    document.documentElement.style.setProperty('--img-url', `url(${url})`);
+                    document.getElementById('thumb-ref').style.backgroundImage = `url(${url})`;
+                    setupGallery(); initGame(gridSize);
+                };
+                wrapper.appendChild(thumb); gal.appendChild(wrapper);
+            });
+        }
+
+        function shuffle() {
+            let count = 0; const max = gridSize * 20;
+            const itv = setInterval(() => {
+                const empty = tiles.indexOf(null), n = [];
+                const r = Math.floor(empty/gridSize), c = empty%gridSize;
+                if (r > 0) n.push(empty-gridSize); if (r < gridSize-1) n.push(empty+gridSize);
+                if (c > 0) n.push(empty-1); if (c < gridSize-1) n.push(empty+1);
+                const move = n[Math.floor(Math.random()*n.length)];
+                [tiles[empty], tiles[move]] = [tiles[move], tiles[empty]];
+                render(); if (++count > max) { clearInterval(itv); moveCount = 0; }
+            }, 20);
+        }
+
+        async function autoSolve() {
+            document.getElementById('board').classList.add('ai-running');
+            while (!tiles.every((t, i) => t === null ? i === tiles.length-1 : t === i+1)) {
+                const empty = tiles.indexOf(null);
+                const n = []; const r = Math.floor(empty/gridSize), c = empty%gridSize;
+                if (r > 0) n.push(empty-gridSize); if (r < gridSize-1) n.push(empty+gridSize);
+                if (c > 0) n.push(empty-1); if (c < gridSize-1) n.push(empty+1);
+                
+                let bestMove = -1, minDist = Infinity;
+                n.forEach(move => {
+                    const temp = [...tiles]; [temp[empty], temp[move]] = [temp[move], temp[empty]];
+                    let d = 0; temp.forEach((t, i) => {
+                        if (t) {
+                            const cr = Math.floor(i/gridSize), cc = i%gridSize;
+                            const tr = Math.floor((t-1)/gridSize), tc = (t-1)%gridSize;
+                            d += Math.abs(cr-tr) + Math.abs(cc-tc);
+                        }
+                    });
+                    if (d < minDist) { minDist = d; bestMove = move; }
+                });
+                moveTile(bestMove); await new Promise(r => setTimeout(r, 100));
+            }
+            document.getElementById('board').classList.remove('ai-running');
+        }
+
+        function resetProgress() { if(confirm("Reset all?")) { localStorage.clear(); location.reload(); } }
+        function changeDifficulty(s) { initGame(s); setupGallery(); }
+
+        window.onload = () => {
+            document.documentElement.style.setProperty('--img-url', `url(${myImages[0]})`);
+            document.getElementById('thumb-ref').style.backgroundImage = `url(${myImages[0]})`;
+            setupGallery(); initGame(3);
+        };
+    </script>
+</body>
+</html>
